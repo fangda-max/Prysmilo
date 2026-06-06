@@ -40,8 +40,8 @@ def create_app() -> FastAPI:
     app.include_router(prompt_examples.create_router())
     app.include_router(upstreams.create_router())
     app.include_router(system.create_router(app_version))
-    if config.images_dir.exists():
-        app.mount("/images", StaticFiles(directory=str(config.images_dir)), name="images")
+    config.images_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/images", StaticFiles(directory=str(config.images_dir)), name="images")
 
     @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     async def serve_web(request: Request, full_path: str):

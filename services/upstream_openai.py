@@ -17,6 +17,8 @@ from services.proxy_service import proxy_settings
 
 IMAGE_EDIT_TIMEOUT_SECONDS = 600
 IMAGE_GENERATION_TIMEOUT_SECONDS = 600
+IMAGE_SAVE_TIMEOUT_SECONDS = 60
+MAX_SAVED_IMAGE_BYTES = 32 * 1024 * 1024
 UPSTREAM_TIMEOUT_MESSAGE = "上游超时，建议切换上游后重试。"
 
 
@@ -79,6 +81,33 @@ def _save_image_bytes(image_data: bytes, base_url: str | None = None) -> str:
     return f"{(base_url or config.base_url)}/images/{relative_dir.as_posix()}/{filename}"
 
 
+def _save_remote_image_url(image_url: str, base_url: str | None = None) -> str:
+    url = str(image_url or "").strip()
+    if not url or url.startswith((base_url or config.base_url or "").rstrip("/") + "/images/"):
+        return url
+    with httpx.Client(
+        timeout=IMAGE_SAVE_TIMEOUT_SECONDS,
+        follow_redirects=True,
+        headers={"Accept": "image/*,*/*", "User-Agent": "Prysmilo image saver/1.0"},
+        **({"proxy": config.get_proxy_settings()} if config.get_proxy_settings() else {}),
+    ) as client:
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            content_type = str(response.headers.get("content-type") or "").split(";", 1)[0].lower()
+            if not content_type.startswith("image/"):
+                raise RuntimeError(f"remote result is not an image: {content_type or 'unknown'}")
+            chunks: list[bytes] = []
+            size = 0
+            for chunk in response.iter_bytes(chunk_size=1024 * 1024):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > MAX_SAVED_IMAGE_BYTES:
+                    raise RuntimeError("remote result image exceeds 32MB")
+                chunks.append(chunk)
+    return _save_image_bytes(b"".join(chunks), base_url)
+
+
 def _format_image_result(
     items: list[dict[str, Any]],
     prompt: str,
@@ -88,13 +117,23 @@ def _format_image_result(
 ) -> dict[str, Any]:
     data: list[dict[str, Any]] = []
     for item in items:
-        b64_json = str(item.get("b64_json") or "").strip()
-        if not b64_json:
-            continue
         revised_prompt = str(item.get("revised_prompt") or prompt).strip() or prompt
-        url = _save_image_bytes(base64.b64decode(b64_json), base_url)
+        b64_json = str(item.get("b64_json") or "").strip()
+        raw_url = str(item.get("url") or "").strip()
+        if b64_json:
+            url = _save_image_bytes(base64.b64decode(b64_json), base_url)
+        elif raw_url:
+            try:
+                url = _save_remote_image_url(raw_url, base_url)
+            except Exception:
+                url = raw_url
+        else:
+            continue
         if response_format == "b64_json":
-            data.append({"b64_json": b64_json, "url": url, "revised_prompt": revised_prompt})
+            item_data = {"url": url, "revised_prompt": revised_prompt}
+            if b64_json:
+                item_data["b64_json"] = b64_json
+            data.append(item_data)
         else:
             data.append({"url": url, "revised_prompt": revised_prompt})
     return {"created": created or int(time.time()), "data": data}
@@ -317,11 +356,10 @@ class UpstreamOpenAIClient:
             if not normalized.get("b64_json") and url.startswith("data:image/") and ";base64," in url:
                 normalized["b64_json"] = url.split(",", 1)[1]
             normalized_data.append(normalized)
-        if not any(item.get("b64_json") for item in normalized_data):
-            return payload
-
         created = int(payload.get("created") or 0) or None
         formatted = _format_image_result(normalized_data, prompt, response_format, base_url, created)
+        if not formatted.get("data"):
+            return payload
         for key, value in payload.items():
             formatted.setdefault(key, value)
         return formatted

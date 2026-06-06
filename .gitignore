@@ -17,6 +17,8 @@ web/node_modules/
 /logs/
 /config.json
 /promptData/prompt_example_images/
+/promptData/.downloads/
+/web/package-lock.json
 /release-assets/
 edit
 server*.log

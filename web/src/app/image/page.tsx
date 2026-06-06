@@ -50,11 +50,34 @@ import {
 const ACTIVE_CONVERSATION_STORAGE_KEY = "prysmilo:image_active_conversation_id";
 const IMAGE_SIZE_STORAGE_KEY = "prysmilo:image_last_size";
 const IMAGE_COUNT_STORAGE_KEY = "prysmilo:image_last_count";
+const DRAFT_CONVERSATION_ID = "__draft__";
+
+type ComposerDraft = {
+  prompt: string;
+  imageCount: string;
+  imageSize: string;
+  imageModelKey: string;
+  referenceImages: StoredReferenceImage[];
+};
 
 function clampImageCount(value: string) {
   return String(Math.min(10, Math.max(1, Math.floor(Number(value) || 1))));
 }
 const activeConversationQueueIds = new Set<string>();
+
+function draftKey(conversationId: string | null) {
+  return conversationId || DRAFT_CONVERSATION_ID;
+}
+
+function emptyComposerDraft(defaultImageModelKey = ""): ComposerDraft {
+  return {
+    prompt: "",
+    imageCount: "1",
+    imageSize: "auto",
+    imageModelKey: defaultImageModelKey,
+    referenceImages: [],
+  };
+}
 
 function buildConversationTitle(prompt: string) {
   const trimmed = prompt.trim();
@@ -350,6 +373,7 @@ async function recoverConversationHistory(items: ImageConversation[]) {
 
 function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
   const conversationsRef = useRef<ImageConversation[]>([]);
+  const composerDraftsRef = useRef<Record<string, ComposerDraft>>({});
   const resultsViewportRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -379,6 +403,7 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
   >(null);
 
   const parsedCount = useMemo(() => Number(clampImageCount(imageCount)), [imageCount]);
+  const currentDraftKey = useMemo(() => draftKey(selectedConversationId), [selectedConversationId]);
   const selectedConversation = useMemo(
     () => conversations.find((item) => item.id === selectedConversationId) ?? null,
     [conversations, selectedConversationId],
@@ -427,9 +452,38 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
             ? "确认删除这条图片对话吗？删除后无法恢复。"
             : "";
 
+  const captureCurrentComposerDraft = useCallback((): ComposerDraft => ({
+    prompt: imagePrompt,
+    imageCount: imageCount ? clampImageCount(imageCount) : "1",
+    imageSize: normalizeImageSize(imageSize || "auto"),
+    imageModelKey,
+    referenceImages,
+  }), [imageCount, imageModelKey, imagePrompt, imageSize, referenceImages]);
+
+  const applyComposerDraft = useCallback((draft: ComposerDraft) => {
+    const normalizedSize = normalizeImageSize(draft.imageSize || "auto");
+    const normalizedCount = draft.imageCount ? clampImageCount(draft.imageCount) : "1";
+    const nextReferenceImages = draft.referenceImages || [];
+    setImagePrompt(draft.prompt || "");
+    setImageCount(normalizedCount);
+    setImageSize(normalizedSize);
+    setImageModelKey(draft.imageModelKey || "");
+    setReferenceImages(nextReferenceImages);
+    setReferenceImageFiles(
+      nextReferenceImages.map((image) => dataUrlToFile(image.dataUrl, image.name, image.type)),
+    );
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }, []);
+
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
+
+  useEffect(() => {
+    composerDraftsRef.current[currentDraftKey] = captureCurrentComposerDraft();
+  }, [captureCurrentComposerDraft, currentDraftKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -533,21 +587,20 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
       if (current && imageModelOptions.some((option) => getCatalogModelKey(option) === current)) {
         return current;
       }
-      return defaultImageModelKey;
+      const nextModelKey = defaultImageModelKey;
+      composerDraftsRef.current[currentDraftKey] = {
+        ...captureCurrentComposerDraft(),
+        imageModelKey: nextModelKey,
+      };
+      return nextModelKey;
     });
-  }, [defaultImageModelKey, imageModelOptions]);
+  }, [captureCurrentComposerDraft, currentDraftKey, defaultImageModelKey, imageModelOptions]);
 
   useEffect(() => {
     if (typeof window !== "undefined" && parsedCount > 0) {
       window.localStorage.setItem(IMAGE_COUNT_STORAGE_KEY, String(parsedCount));
     }
   }, [parsedCount]);
-
-  useEffect(() => {
-    if (selectedConversationId && !conversations.some((conversation) => conversation.id === selectedConversationId)) {
-      setSelectedConversationId(pickFallbackConversationId(conversations));
-    }
-  }, [conversations, selectedConversationId]);
 
   const persistConversation = async (conversation: ImageConversation) => {
     const nextConversations = sortImageConversations([
@@ -580,32 +633,35 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
     [],
   );
 
-  const clearComposerInputs = useCallback(() => {
-    setImagePrompt("");
-    setReferenceImageFiles([]);
-    setReferenceImages([]);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
+  const switchConversationDraft = useCallback((conversationId: string | null, options: { saveCurrent?: boolean } = {}) => {
+    if (options.saveCurrent !== false && conversationId !== selectedConversationId) {
+      composerDraftsRef.current[draftKey(selectedConversationId)] = captureCurrentComposerDraft();
     }
-  }, []);
-
-  const resetComposer = useCallback(() => {
-    clearComposerInputs();
-  }, [clearComposerInputs]);
+    const targetKey = draftKey(conversationId);
+    const targetDraft = composerDraftsRef.current[targetKey] || emptyComposerDraft(defaultImageModelKey);
+    composerDraftsRef.current[targetKey] = targetDraft;
+    setSelectedConversationId(conversationId);
+    applyComposerDraft(targetDraft);
+  }, [applyComposerDraft, captureCurrentComposerDraft, defaultImageModelKey, selectedConversationId]);
 
   const handleCreateDraft = () => {
-    setSelectedConversationId(null);
-    resetComposer();
+    switchConversationDraft(null);
     textareaRef.current?.focus();
   };
+
+  useEffect(() => {
+    if (selectedConversationId && !conversations.some((conversation) => conversation.id === selectedConversationId)) {
+      switchConversationDraft(pickFallbackConversationId(conversations));
+    }
+  }, [conversations, selectedConversationId, switchConversationDraft]);
 
   const handleDeleteConversation = async (id: string) => {
     const nextConversations = conversations.filter((item) => item.id !== id);
     conversationsRef.current = nextConversations;
     setConversations(nextConversations);
+    delete composerDraftsRef.current[draftKey(id)];
     if (selectedConversationId === id) {
-      setSelectedConversationId(pickFallbackConversationId(nextConversations));
-      resetComposer();
+      switchConversationDraft(pickFallbackConversationId(nextConversations), { saveCurrent: false });
     }
 
     try {
@@ -663,8 +719,8 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
       await clearImageConversations();
       conversationsRef.current = [];
       setConversations([]);
-      setSelectedConversationId(null);
-      resetComposer();
+      composerDraftsRef.current = {};
+      switchConversationDraft(null, { saveCurrent: false });
       toast.success("已清空历史记录");
     } catch (error) {
       const message = error instanceof Error ? error.message : "清空历史记录失败";
@@ -839,11 +895,15 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
           return;
         }
 
-        setSelectedConversationId(conversationId);
-
-        setReferenceImages((prev) => [...prev, nextReference.referenceImage]);
-        setReferenceImageFiles((prev) => [...prev, nextReference.file]);
-        setImagePrompt("");
+        const currentDraft = conversationId === selectedConversationId
+          ? captureCurrentComposerDraft()
+          : composerDraftsRef.current[draftKey(conversationId)] || emptyComposerDraft(defaultImageModelKey);
+        composerDraftsRef.current[draftKey(conversationId)] = {
+          ...currentDraft,
+          prompt: "",
+          referenceImages: [...currentDraft.referenceImages, nextReference.referenceImage],
+        };
+        switchConversationDraft(conversationId);
         textareaRef.current?.focus();
         toast.success("已加入当前参考图，继续输入描述即可编辑");
       } catch (error) {
@@ -851,7 +911,7 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
         toast.error(message);
       }
     },
-    [],
+    [captureCurrentComposerDraft, defaultImageModelKey, selectedConversationId, switchConversationDraft],
   );
 
   const handleReuseTurnConfig = useCallback(async (conversationId: string, turnId: string) => {
@@ -861,26 +921,22 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
       return;
     }
 
-    setSelectedConversationId(conversationId);
-    setImagePrompt(turn.prompt);
-    setImageCount(String(Math.max(1, turn.count || turn.images.length || 1)));
-    setImageSize(normalizeImageSize(turn.size || "auto"));
     const reusedModel = turn.model
       ? imageModelOptions.find((option) => option.id === turn.model && (!turn.upstreamId || option.upstream_id === turn.upstreamId))
         || imageModelOptions.find((option) => option.id === turn.model)
         || null
       : null;
-    setImageModelKey(reusedModel ? getCatalogModelKey(reusedModel) : "");
-    setReferenceImages(turn.referenceImages);
-    setReferenceImageFiles(
-      turn.referenceImages.map((image) => dataUrlToFile(image.dataUrl, image.name, image.type)),
-    );
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
+    composerDraftsRef.current[draftKey(conversationId)] = {
+      prompt: turn.prompt,
+      imageCount: String(Math.max(1, turn.count || turn.images.length || 1)),
+      imageSize: normalizeImageSize(turn.size || "auto"),
+      imageModelKey: reusedModel ? getCatalogModelKey(reusedModel) : "",
+      referenceImages: turn.referenceImages,
+    };
+    switchConversationDraft(conversationId);
     textareaRef.current?.focus();
     toast.success("已复用这条提示词配置");
-  }, [imageModelOptions]);
+  }, [imageModelOptions, switchConversationDraft]);
 
   const openLightbox = useCallback((images: ImageLightboxItem[], index: number) => {
     if (images.length === 0) {
@@ -1090,12 +1146,12 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
         turns: [...conversation.turns, nextTurn],
       };
 
-      setSelectedConversationId(conversationId);
+      switchConversationDraft(conversationId);
       await persistConversation(nextConversation);
       void runConversationQueue(conversationId);
       toast.success("已加入重新生成队列");
     },
-    [runConversationQueue],
+    [runConversationQueue, switchConversationDraft],
   );
 
   const handleRetryImage = useCallback(
@@ -1136,11 +1192,11 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
         }),
       };
 
-      setSelectedConversationId(conversationId);
+      switchConversationDraft(conversationId);
       await persistConversation(nextConversation);
       void runConversationQueue(conversationId);
     },
-    [runConversationQueue],
+    [runConversationQueue, switchConversationDraft],
   );
 
   useEffect(() => {
@@ -1208,8 +1264,10 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
           turns: [draftTurn],
         };
 
+    const clearedDraft = emptyComposerDraft(defaultImageModelKey);
+    composerDraftsRef.current[draftKey(conversationId)] = clearedDraft;
     setSelectedConversationId(conversationId);
-    clearComposerInputs();
+    applyComposerDraft(clearedDraft);
 
     await persistConversation(baseConversation);
     void runConversationQueue(conversationId);
@@ -1234,7 +1292,7 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
             selectedConversationId={selectedConversationId}
             onCreateDraft={handleCreateDraft}
             onClearHistory={openClearHistoryConfirm}
-            onSelectConversation={setSelectedConversationId}
+            onSelectConversation={switchConversationDraft}
             onDeleteConversation={openDeleteConversationConfirm}
             onRenameConversation={handleRenameConversation}
             formatConversationTime={formatConversationTime}
@@ -1260,7 +1318,7 @@ function ImagePageContent({ isAdmin }: { isAdmin: boolean }) {
                 }}
                 onClearHistory={openClearHistoryConfirm}
                 onSelectConversation={(id) => {
-                  setSelectedConversationId(id);
+                  switchConversationDraft(id);
                   setIsHistoryOpen(false);
                 }}
                 onDeleteConversation={openDeleteConversationConfirm}

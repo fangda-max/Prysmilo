@@ -188,19 +188,17 @@ export function ImageComposer({
               </div>
 
               <Select value={sizeValue} onValueChange={onImageSizeChange}>
-                <SelectTrigger className="h-11 shrink-0 rounded-full border-slate-200 bg-white px-3.5 text-slate-900 hover:bg-cyan-50 dark:border-white/[0.10] dark:bg-white/[0.06] dark:text-slate-50 dark:hover:bg-cyan-200/[0.10] xl:w-[218px]">
-                  <span className="mr-2 shrink-0 whitespace-nowrap text-xs font-semibold text-slate-500 dark:text-slate-300">
+                <SelectTrigger className="h-11 w-full shrink-0 rounded-full border-slate-200 bg-white px-4 text-slate-900 hover:bg-cyan-50 dark:border-white/[0.10] dark:bg-white/[0.06] dark:text-slate-50 dark:hover:bg-cyan-200/[0.10] sm:w-[248px] xl:w-[256px]">
+                  <span className="mr-3 shrink-0 whitespace-nowrap text-xs font-semibold leading-none text-slate-500 dark:text-slate-300">
                     {text.image.size}
                   </span>
-                  <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                    <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-50">{selectedSize.label}</span>
-                    <span className="hidden shrink-0 items-center gap-1.5 sm:inline-flex">
-                      {selectedSize.tier ? (
-                        <span className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-300">
-                          {selectedSize.tier}{selectedSize.tier === "Custom" ? "" : tierSuffix}
-                        </span>
-                      ) : null}
-                    </span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <span className="min-w-0 truncate text-[13px] font-semibold leading-none tracking-normal text-slate-950 dark:text-slate-50">{selectedSize.label}</span>
+                    {selectedSize.tier ? (
+                      <span className="hidden h-5 shrink-0 items-center rounded-full border border-slate-300 bg-slate-100 px-2 text-[10px] font-semibold leading-none text-slate-600 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-300 sm:inline-flex">
+                        {selectedSize.tier}{selectedSize.tier === "Custom" ? "" : tierSuffix}
+                      </span>
+                    ) : null}
                   </span>
                 </SelectTrigger>
                 <SelectContent className="w-[min(32rem,calc(100vw-2rem))] p-3">

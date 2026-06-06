@@ -18,7 +18,7 @@ Prysmilo 是一个本地部署的 OpenAI 兼容 AI 图片工作台。它提供�
 
 ## 最新更新
 
-当前版本：`1.1.8`
+当前版本：`1.1.9`
 
 本次更新重点是图片会话历史的服务端持久化，以及提示词示例图片缓存从 Git 仓库拆分到 Release 图片包：
 
@@ -28,8 +28,9 @@ Prysmilo 是一个本地部署的 OpenAI 兼容 AI 图片工作台。它提供�
 - 备份中的“图片任务记录”会同时包含 SQLite 会话历史库。
 - `promptData/prompt_example_images/` 不再提交到 Git，避免拉取代码时下载数百 MB 示例图片。
 - 管理员可在示例弹窗中点击“同步本地图片”，从 GitHub Release 分包下载完整图片缓存并解压到本地。
+- 示例图片展示默认仍优先使用远程图片地址，本地同步后的图片作为离线和远程失败时的兜底缓存。
 
-完整说明见 [1.1.8.md](1.1.8.md)。
+完整说明见 [1.1.9.md](1.1.9.md)。
 
 ## 技术栈
 
@@ -104,7 +105,15 @@ docker compose down
 
 `docker-compose.yml` 会把本地 `./data` 和 `./config.json` 挂载到容器中。图片、调用日志、用户密钥等运行数据会保存在本地 `data/` 目录。
 
-仓库内的 `promptData/` 会被复制进镜像，用于内置提示词示例库。它包含示例快照和示例图片缓存，体积相对较大，但可以让示例库在远程来源不可用时仍能使用。
+仓库内的 `promptData/` 会被复制进镜像，用于内置提示词示例库。仓库默认只包含示例列表快照 `prompt_examples_cache.json`，不再提交完整示例图片缓存。管理员可以在“示例”弹窗中点击“同步本地图片”，从 GitHub Release 分包下载图片缓存到 `promptData/prompt_example_images/`。
+
+## 提示词示例库图片来源
+
+示例列表默认读取本地快照 `promptData/prompt_examples_cache.json`。每个示例仍保留远程图片地址，同时后端会返回本地代理地址 `/api/prompt-examples/image/{id}`。
+
+当前展示逻辑是远程优先：普通浏览示例时，前端先加载远程缩略图或原图；如果远程图片加载失败，才回退到本地缓存图。点击“同步本地图片”后，后台会下载 GitHub Release 中的 `prompt-example-images-1.1.8-part01.zip` 到 `part13.zip`，校验并解压到 `promptData/prompt_example_images/`，用于离线访问或远程图片不可用时兜底。
+
+“加入参考图”接口默认使用 `source=auto`：后端会先尝试远程下载并写入本地缓存；远程失败时再读取本地缓存。也就是说，本地图片包不会改变默认展示优先级，它主要用于提升可用性和离线兜底。
 
 如果 3000 端口被占用，可以修改 `docker-compose.yml` 中的端口映射，例如把 `"3000:80"` 改成 `"8000:80"`，然后访问 `http://127.0.0.1:8000`。
 
@@ -276,7 +285,7 @@ utils/                通用工具函数
 web/                  Next.js 前端源码
 scripts/              辅助脚本
 docs/                 文档
-promptData/           内置提示词示例快照和示例图片缓存
+promptData/           内置提示词示例列表快照
 config.example.json   可提交的配置模板
 ```
 
@@ -291,11 +300,13 @@ web/.next/            前端构建缓存
 web/out/              前端静态导出产物
 web_dist/             复制给 FastAPI 挂载的前端静态产物
 .venv/                Python 虚拟环境
+promptData/.downloads/             示例图片分包临时下载目录
+promptData/prompt_example_images/  同步后的示例图片本地缓存
 ```
 
 这些运行产物已经在 `.gitignore` 中排除。
 
-提示词示例库的内置数据在 `promptData/` 中，是仓库内容；运行时产生的普通图片、任务和日志仍保存在 `data/` 与 `logs/`。
+提示词示例库的列表快照在 `promptData/prompt_examples_cache.json` 中，是仓库内容；同步后的示例图片缓存属于运行时数据，不提交到 Git。运行时产生的普通图片、任务和日志仍保存在 `data/` 与 `logs/`。
 
 ## 历史会话说明
 
